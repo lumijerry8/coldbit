@@ -5,9 +5,17 @@ authors = []
 telemetry = true
 cache_dir = "./.cache"
 
-# [contracts.counter]
-# path = "contracts/counter.clar"
-# epoch = "latest"
+[contracts.waybill-tracker]
+path = "contracts/waybill-tracker.clar"
+epoch = "latest"
+
+[contracts.temperature-logger]
+path = "contracts/temperature-logger.clar"
+epoch = "latest"
+
+[contracts.cold-storage-token]
+path = "contracts/cold-storage-token.clar"
+epoch = "latest"
 
 [repl.analysis]
 passes = ["check_checker"]
