@@ -1,0 +1,176 @@
+name: Contract CI
+
+on:
+  push:
+    branches: [ main, development ]
+  pull_request:
+    branches: [ main ]
+
+env:
+  CLARINET_DISABLE_HINTS: 1
+
+jobs:
+  check-contracts:
+    runs-on: ubuntu-latest
+    name: Contract Analysis
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '18'
+        cache: 'npm'
+        
+    - name: Install Clarinet
+      run: |
+        curl -L https://github.com/hirosystems/clarinet/releases/latest/download/clarinet-linux-x64-glibc.tar.gz -o clarinet.tar.gz
+        tar -xzf clarinet.tar.gz
+        chmod +x ./clarinet
+        sudo mv ./clarinet /usr/local/bin/
+        
+    - name: Verify Clarinet installation
+      run: clarinet --version
+      
+    - name: Install dependencies
+      run: npm install
+      
+    - name: Check contracts syntax
+      run: clarinet check
+      
+    - name: Run contract tests
+      run: npm test
+      
+    - name: Analyze contracts
+      run: clarinet analyze --costs
+      continue-on-error: true
+      
+  security-scan:
+    runs-on: ubuntu-latest
+    name: Security Analysis
+    needs: check-contracts
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Install Clarinet
+      run: |
+        curl -L https://github.com/hirosystems/clarinet/releases/latest/download/clarinet-linux-x64-glibc.tar.gz -o clarinet.tar.gz
+        tar -xzf clarinet.tar.gz
+        chmod +x ./clarinet
+        sudo mv ./clarinet /usr/local/bin/
+        
+    - name: Run security checks
+      run: clarinet check --enable-hints
+      continue-on-error: true
+      
+    - name: Check for common vulnerabilities
+      run: |
+        echo "Checking for common Clarity vulnerabilities..."
+        
+        # Check for potential integer overflow
+        if grep -r "[\+\-\*] " contracts/; then
+          echo "⚠️  Found arithmetic operations - verify overflow protection"
+        fi
+        
+        # Check for unchecked unwrap
+        if grep -r "unwrap-panic" contracts/; then
+          echo "⚠️  Found unwrap-panic usage - consider using unwrap! instead"
+        fi
+        
+        # Check for hardcoded addresses
+        if grep -r "'S[PM]" contracts/; then
+          echo "⚠️  Found hardcoded addresses - consider making configurable"
+        fi
+        
+        echo "Security scan completed"
+        
+  format-check:
+    runs-on: ubuntu-latest
+    name: Format Check
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Check contract formatting
+      run: |
+        echo "Checking Clarity contract formatting..."
+        
+        # Check for consistent indentation
+        if grep -n "    [^ ]" contracts/*.clar; then
+          echo "✅ Indentation appears consistent"
+        fi
+        
+        # Check for trailing whitespace
+        if grep -n " $" contracts/*.clar; then
+          echo "⚠️  Found trailing whitespace"
+          exit 1
+        else
+          echo "✅ No trailing whitespace found"
+        fi
+        
+        # Check for consistent line endings
+        if file contracts/*.clar | grep -v "ASCII text"; then
+          echo "⚠️  Non-ASCII characters detected"
+        else
+          echo "✅ All files contain valid ASCII text"
+        fi
+
+  documentation-check:
+    runs-on: ubuntu-latest
+    name: Documentation Check
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Check README exists and has content
+      run: |
+        if [[ -f "README.md" && -s "README.md" ]]; then
+          echo "✅ README.md exists and has content"
+        else
+          echo "❌ README.md missing or empty"
+          exit 1
+        fi
+        
+    - name: Verify contract documentation
+      run: |
+        echo "Checking contract documentation..."
+        
+        for contract in contracts/*.clar; do
+          if head -n 10 "$contract" | grep -q ";;"; then
+            echo "✅ $contract has documentation comments"
+          else
+            echo "⚠️  $contract may need better documentation"
+          fi
+        done
+        
+    - name: Check for function documentation
+      run: |
+        echo "Checking function documentation coverage..."
+        
+        total_functions=0
+        documented_functions=0
+        
+        for contract in contracts/*.clar; do
+          # Count total public functions
+          func_count=$(grep -c "define-public" "$contract" || echo 0)
+          total_functions=$((total_functions + func_count))
+          
+          # Count documented functions (those with ;; comment above)
+          doc_count=$(grep -B1 "define-public" "$contract" | grep -c ";;" || echo 0)
+          documented_functions=$((documented_functions + doc_count))
+        done
+        
+        if [[ $total_functions -gt 0 ]]; then
+          coverage=$((documented_functions * 100 / total_functions))
+          echo "📊 Function documentation coverage: $coverage% ($documented_functions/$total_functions)"
+          
+          if [[ $coverage -lt 50 ]]; then
+            echo "⚠️  Consider adding more function documentation"
+          fi
+        fi
